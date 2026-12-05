@@ -1,0 +1,45 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <title>q-harness | Quantum-Resilient Agent Telemetry</title>
+  <style>
+    body { background:#070A12; color:#E2E8F0; font-family:system-ui,sans-serif; margin:0; padding:2rem; }
+    h1 { color:#00F5D4; margin-bottom:0.25rem; }
+    .sub { color:#94A3B8; margin-bottom:2rem; }
+    .grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(260px,1fr)); gap:1rem; margin-bottom:1.5rem; }
+    .card { background:rgba(15,23,42,0.75); border:1px solid rgba(0,245,212,0.25); border-radius:12px; padding:1.25rem; backdrop-filter:blur(10px); }
+    .metric { font-size:1.75rem; font-weight:700; color:#00F5D4; margin-top:0.4rem; }
+    button { background:#00F5D4; color:#070A12; border:none; padding:0.65rem 1.2rem; border-radius:8px; font-weight:700; cursor:pointer; }
+    pre { background:#0B1120; padding:1rem; border-radius:8px; overflow-x:auto; border:1px solid #1E293B; color:#CBD5E1; }
+  </style>
+</head>
+<body>
+  <h1>q-harness</h1>
+  <div class="sub">NIST FIPS 203/204 Hybrid Post-Quantum Agent Governance &amp; CBOM Telemetry</div>
+  <button onclick="runDemo()">Simulate Agent Tool Call + Rogue SQL Attack</button>
+  <div class="grid" id="metrics" style="margin-top:1.5rem;"></div>
+  <div class="card">
+    <strong>Verified PQC Merkle Receipt Chain (Ed25519 + ML-DSA-65)</strong>
+    <pre id="logs">Loading telemetry...</pre>
+  </div>
+  <script>
+    async function refresh() {
+      const res = await fetch('/api/status');
+      const data = await res.json();
+      const b = data.benchmark;
+      document.getElementById('metrics').innerHTML = `
+        <div class="card"><div>ML-DSA-65 + Ed25519 Sign</div><div class="metric">${b.sign_ms} ms</div></div>
+        <div class="card"><div>ML-DSA-65 Signature Size</div><div class="metric">${b.ml_dsa_65_sig_bytes} B</div></div>
+        <div class="card"><div>Merkle Chain Integrity</div><div class="metric">${data.chain.verified ? 'VERIFIED' : 'ALERT'} (${data.chain.total_receipts})</div></div>
+      `;
+      document.getElementById('logs').textContent = JSON.stringify(data.recent_receipts, null, 2);
+    }
+    async function runDemo() {
+      await fetch('/api/demo-run', { method: 'POST' });
+      await refresh();
+    }
+    refresh();
+  </script>
+</body>
+</html>
