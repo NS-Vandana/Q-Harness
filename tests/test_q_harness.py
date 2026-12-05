@@ -1,7 +1,8 @@
-﻿from core.pqc_vault import HybridKEM, HybridSigner
+from core.pqc_vault import HybridKEM, HybridSigner
 from core.receipt_chain import PQCReceiptChain
 from harness.post_tool_gate import PostToolCBOMGate
 from harness.pre_tool_gate import PreToolGate
+from harness.self_healer import HarnessSelfHealer
 from harness.state_enclave import QuantumStateEnclave
 
 
@@ -33,3 +34,16 @@ def test_end_to_end_q_harness(tmp_path):
     ckpt = tmp_path / "agent.qstate"
     enclave.save_checkpoint(str(ckpt), {"task": "pqc-audit", "step": 4})
     assert enclave.load_checkpoint(str(ckpt)) == {"task": "pqc-audit", "step": 4}
+
+
+def test_self_healer_recovery(tmp_path):
+    fenced = "```python\nimport hashlib\nx = hashlib.md5(b'abc')\n```"
+    cleaned, healed, msg = HarnessSelfHealer.sanitize_python_ast(fenced)
+    assert healed is True
+    assert msg == "Valid Python AST"
+
+    corrupt_db = tmp_path / "broken.duckdb"
+    corrupt_db.write_bytes(b"corrupted-header-bytes")
+    ok, status = HarnessSelfHealer.verify_or_heal_duckdb(corrupt_db)
+    assert ok is True
+    assert "Healed corrupted DuckDB" in status

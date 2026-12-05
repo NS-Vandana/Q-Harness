@@ -70,7 +70,7 @@ class PQCReceiptChain:
         expected_prev = "0" * 64
         for seq, ts, stage, agent_id, event_json, prev_hash, receipt_hash, sig_json in rows:
             if prev_hash != expected_prev:
-                return {"verified": False, "failed_seq": seq, "reason": "Broken prev_hash link"}
+                return {"verified": False, "failed_seq": seq, "reason": "Broken prev_hash link", "total_receipts": len(rows)}
 
             body = {
                 "seq": seq,
@@ -84,7 +84,7 @@ class PQCReceiptChain:
                 json.dumps(body, sort_keys=True, separators=(",", ":")).encode("utf-8")
             ).hexdigest()
             if recomputed != receipt_hash:
-                return {"verified": False, "failed_seq": seq, "reason": "Row hash tampered"}
+                return {"verified": False, "failed_seq": seq, "reason": "Row hash tampered", "total_receipts": len(rows)}
 
             sig_ok = HybridSigner.verify_dict(
                 self.signing_kp.ed25519_pk_bytes,
@@ -93,7 +93,7 @@ class PQCReceiptChain:
                 json.loads(sig_json),
             )
             if not sig_ok:
-                return {"verified": False, "failed_seq": seq, "reason": "Invalid PQC signature"}
+                return {"verified": False, "failed_seq": seq, "reason": "Invalid PQC signature", "total_receipts": len(rows)}
 
             expected_prev = receipt_hash
 

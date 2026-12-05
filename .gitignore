@@ -5,3 +5,5 @@ __pycache__/
 *.duckdb
 *.duckdb.wal
 *.qstate
+
+q_harness_keys.json
