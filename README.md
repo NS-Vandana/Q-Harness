@@ -26,3 +26,8 @@ flowchart LR
     F -->|CycloneDX 1.6 JSON| G[DuckDB PQC Merkle Receipt Chain]
     D --> G
     E <-->|ML-KEM-768 + AES-256-GCM| H[.qstate Encrypted Memory Enclave]
+
+    [![Release](https://img.shields.io/github/v/release/NS-Vandana/Q-Harness?color=D946EF&label=Release)](https://github.com/NS-Vandana/Q-Harness/releases)
+[![CI](https://github.com/NS-Vandana/Q-Harness/actions/workflows/ci.yml/badge.svg)](https://github.com/NS-Vandana/Q-Harness/actions/workflows/ci.yml)
+![NIST PQC](https://img.shields.io/badge/NIST-FIPS%20203%20%2F%20204-10B981)
+![License](https://img.shields.io/badge/License-MIT-F59E0B)
