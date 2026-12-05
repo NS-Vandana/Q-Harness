@@ -4,7 +4,7 @@
 
 `q-harness` is a local-first Python execution harness that secures autonomous AI agents and MCP tool workflows against runtime privilege abuse and "Harvest Now, Decrypt Later" quantum threats.
 
-![q-harness Live Telemetry Console](screenshots\QHarness-Dashboard.PNG)
+![q-harness Live Telemetry Console](screenshots/dashboard.png)
 
 ## Core Capabilities
 - **Hybrid Cryptographic Vault (`core/pqc_vault.py`):** Classical `X25519 + ML-KEM-768` (FIPS 203) key encapsulation and `Ed25519 + ML-DSA-65` (FIPS 204) dual signatures.
