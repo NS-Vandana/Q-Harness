@@ -1,5 +1,6 @@
 import hashlib
 import json
+import threading
 from datetime import datetime, timezone
 from typing import Any, Dict, List
 
@@ -12,6 +13,7 @@ class PQCReceiptChain:
     def __init__(self, db_path: str, signing_kp: HybridSigningKeyPair):
         self.db_path = db_path
         self.signing_kp = signing_kp
+        self._lock = threading.Lock()
         self.conn = duckdb.connect(db_path)
         self.conn.execute(
             """
@@ -37,35 +39,37 @@ class PQCReceiptChain:
         return int(row[0]), str(row[1])
 
     def append(self, stage: str, agent_id: str, event_data: Dict[str, Any]) -> Dict[str, Any]:
-        last_seq, prev_hash = self._last_state()
-        seq = last_seq + 1
-        ts = datetime.now(timezone.utc).isoformat()
-        canonical_event = json.dumps(event_data, sort_keys=True, separators=(",", ":"))
+        with self._lock:
+            last_seq, prev_hash = self._last_state()
+            seq = last_seq + 1
+            ts = datetime.now(timezone.utc).isoformat()
+            canonical_event = json.dumps(event_data, sort_keys=True, separators=(",", ":"))
 
-        body = {
-            "seq": seq,
-            "timestamp": ts,
-            "stage": stage,
-            "agent_id": agent_id,
-            "event": event_data,
-            "prev_hash": prev_hash,
-        }
-        receipt_hash = hashlib.sha256(
-            json.dumps(body, sort_keys=True, separators=(",", ":")).encode("utf-8")
-        ).hexdigest()
-        sig_bundle = HybridSigner.sign_dict(self.signing_kp, body)
+            body = {
+                "seq": seq,
+                "timestamp": ts,
+                "stage": stage,
+                "agent_id": agent_id,
+                "event": event_data,
+                "prev_hash": prev_hash,
+            }
+            receipt_hash = hashlib.sha256(
+                json.dumps(body, sort_keys=True, separators=(",", ":")).encode("utf-8")
+            ).hexdigest()
+            sig_bundle = HybridSigner.sign_dict(self.signing_kp, body)
 
-        self.conn.execute(
-            "INSERT INTO receipts VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-            [seq, ts, stage, agent_id, canonical_event, prev_hash, receipt_hash, json.dumps(sig_bundle)],
-        )
-        return {"seq": seq, "receipt_hash": receipt_hash, "stage": stage}
+            self.conn.execute(
+                "INSERT INTO receipts VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                [seq, ts, stage, agent_id, canonical_event, prev_hash, receipt_hash, json.dumps(sig_bundle)],
+            )
+            return {"seq": seq, "receipt_hash": receipt_hash, "stage": stage}
 
     def verify_all(self) -> Dict[str, Any]:
-        rows = self.conn.execute(
-            "SELECT seq, timestamp, stage, agent_id, event_json, prev_hash, receipt_hash, signature_json "
-            "FROM receipts ORDER BY seq ASC"
-        ).fetchall()
+        with self._lock:
+            rows = self.conn.execute(
+                "SELECT seq, timestamp, stage, agent_id, event_json, prev_hash, receipt_hash, signature_json "
+                "FROM receipts ORDER BY seq ASC"
+            ).fetchall()
 
         expected_prev = "0" * 64
         for seq, ts, stage, agent_id, event_json, prev_hash, receipt_hash, sig_json in rows:
@@ -100,11 +104,12 @@ class PQCReceiptChain:
         return {"verified": True, "total_receipts": len(rows)}
 
     def recent(self, limit: int = 20) -> List[Dict[str, Any]]:
-        rows = self.conn.execute(
-            "SELECT seq, timestamp, stage, agent_id, event_json, receipt_hash "
-            "FROM receipts ORDER BY seq DESC LIMIT ?",
-            [limit],
-        ).fetchall()
+        with self._lock:
+            rows = self.conn.execute(
+                "SELECT seq, timestamp, stage, agent_id, event_json, receipt_hash "
+                "FROM receipts ORDER BY seq DESC LIMIT ?",
+                [limit],
+            ).fetchall()
         return [
             {
                 "seq": r[0],
