@@ -1,18 +1,30 @@
+import argparse
 import ast
+import json
+import sys
 import uuid
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Dict, List, Tuple
 
-# Exact symbol/module token rules (avoids substring false positives in comments/strings)
-CRYPTO_RULES: Dict[str, Tuple[str, int, str]] = {
-    "rsa": ("CRITICAL", 1, "Migrate asymmetric encryption/signatures to ML-KEM-768 / ML-DSA-65"),
-    "ecdsa": ("CRITICAL", 1, "Migrate digital signatures to Hybrid Ed25519 + ML-DSA-65 (FIPS 204)"),
-    "ecdh": ("CRITICAL", 1, "Migrate key agreement to Hybrid X25519 + ML-KEM-768 (FIPS 203)"),
-    "dsa": ("CRITICAL", 1, "Replace legacy DSA with ML-DSA-65 (FIPS 204)"),
-    "md5": ("HIGH", 2, "Replace broken MD5 digest with SHA-256 or SHA-384"),
-    "sha1": ("HIGH", 2, "Replace deprecated SHA-1 digest with SHA-256 or SHA-384"),
-    "pkcs1v15": ("HIGH", 2, "Replace RSA PKCS#1 v1.5 padding with OAEP or ML-KEM-768"),
+# (severity, migration_priority, cyclonedx_primitive, recommendation)
+CRYPTO_RULES: Dict[str, Tuple[str, int, str, str]] = {
+    "rsa": ("CRITICAL", 1, "pke", "Migrate asymmetric encryption/signatures to ML-KEM-768 / ML-DSA-65"),
+    "ecdsa": ("CRITICAL", 1, "signature", "Migrate digital signatures to Hybrid Ed25519 + ML-DSA-65 (FIPS 204)"),
+    "ecdh": ("CRITICAL", 1, "keyagree", "Migrate key agreement to Hybrid X25519 + ML-KEM-768 (FIPS 203)"),
+    "dsa": ("CRITICAL", 1, "signature", "Replace legacy DSA with ML-DSA-65 (FIPS 204)"),
+    "rc4": ("CRITICAL", 1, "streamcipher", "Replace broken RC4 stream cipher with AES-256-GCM or ChaCha20-Poly1305"),
+    "3des": ("HIGH", 2, "blockcipher", "Replace 3DES block cipher with AES-256-GCM"),
+    "des": ("HIGH", 2, "blockcipher", "Replace broken DES block cipher with AES-256-GCM"),
+    "md5": ("HIGH", 2, "hash", "Replace broken MD5 digest with SHA-256 (or Argon2id for passwords)"),
+    "sha1": ("HIGH", 2, "hash", "Replace deprecated SHA-1 digest with SHA-256 or SHA-384"),
+    "pkcs1v15": ("HIGH", 2, "pke", "Replace RSA PKCS#1 v1.5 padding with OAEP or ML-KEM-768"),
+    "pbkdf2": (
+        "MEDIUM",
+        3,
+        "kdf",
+        "Prefer Argon2id (min 19 MiB, t=2, p=1) or verify >=600,000 PBKDF2-HMAC-SHA256 iterations per OWASP",
+    ),
 }
 
 CRYPTO_HASH_NAMES = {"md5", "sha1"}
@@ -47,7 +59,6 @@ class CryptoAgilityScanner:
                 and isinstance(node.args[0], ast.Constant)
                 and isinstance(node.args[0].value, str)
             ):
-                # Catches hashlib.new("md5") / hashlib.new("sha1")
                 val = node.args[0].value.lower().replace("-", "")
                 if val in CRYPTO_HASH_NAMES:
                     candidates.append(val)
@@ -59,13 +70,14 @@ class CryptoAgilityScanner:
                     if key in seen:
                         continue
                     seen.add(key)
-                    severity, priority, recommendation = CRYPTO_RULES[token]
+                    severity, priority, cdx_primitive, recommendation = CRYPTO_RULES[token]
                     findings.append(
                         {
                             "file": filename,
                             "line": line_no,
                             "primitive": token.upper(),
-                            "quantum_vulnerable": True,
+                            "cdx_primitive": cdx_primitive,
+                            "quantum_vulnerable": cdx_primitive in {"pke", "signature", "keyagree"},
                             "severity": severity,
                             "migration_priority": priority,
                             "recommendation": recommendation,
@@ -90,7 +102,7 @@ class CryptoAgilityScanner:
     def export_cyclonedx_cbom(findings: List[Dict[str, Any]], target_name: str = "scanned-repo") -> Dict[str, Any]:
         components = []
         for idx, item in enumerate(findings, start=1):
-            is_hash = item["primitive"] in ("MD5", "SHA1")
+            cdx_prim = item.get("cdx_primitive", "hash")
             components.append(
                 {
                     "bom-ref": f"crypto-asset-{idx}",
@@ -99,8 +111,8 @@ class CryptoAgilityScanner:
                     "cryptoProperties": {
                         "assetType": "algorithm",
                         "algorithmProperties": {
-                            "primitive": "hash" if is_hash else "pke-or-signature",
-                            "classicalSecurityLevel": 0 if is_hash else 112,
+                            "primitive": cdx_prim,
+                            "classicalSecurityLevel": 0 if item["primitive"] in ("MD5", "SHA1", "DES", "RC4") else 112,
                             "nistQuantumSecurityLevel": 0,
                         },
                     },
@@ -123,11 +135,42 @@ class CryptoAgilityScanner:
             "metadata": {
                 "timestamp": datetime.now(timezone.utc).isoformat(),
                 "component": {"type": "application", "name": target_name},
-                "tools": [{"name": "q-harness-cbom-scanner", "version": "1.1.0"}],
+                "tools": [{"name": "q-harness-cbom-scanner", "version": "1.1.1"}],
             },
             "components": components,
         }
 
 
-# Backward-compatible alias for existing imports
 PostToolCBOMGate = CryptoAgilityScanner
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description="q-harness Static AST Crypto-Agility CBOM Scanner")
+    parser.add_argument("target", type=Path, help="Python file or repository directory to scan")
+    parser.add_argument("--out", type=Path, default=None, help="Optional output path for CycloneDX 1.6 CBOM JSON")
+    parser.add_argument("--fail-on-critical", action="store_true", help="Exit 1 if CRITICAL findings exist")
+    args = parser.parse_args()
+
+    if args.target.is_file():
+        findings = CryptoAgilityScanner.scan_python_source(
+            args.target.read_text(encoding="utf-8", errors="ignore"),
+            filename=args.target.name,
+        )
+    else:
+        findings = CryptoAgilityScanner.scan_directory(args.target)
+
+    cbom = CryptoAgilityScanner.export_cyclonedx_cbom(findings, target_name=args.target.name)
+    rendered = json.dumps(cbom, indent=2)
+    if args.out:
+        args.out.write_text(rendered, encoding="utf-8")
+        print(f"Wrote CycloneDX 1.6 CBOM ({len(findings)} findings) to {args.out}")
+    else:
+        print(rendered)
+
+    if args.fail_on_critical and any(f["severity"] == "CRITICAL" for f in findings):
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
