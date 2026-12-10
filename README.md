@@ -2,32 +2,25 @@
 
 [![Release](https://img.shields.io/github/v/release/NS-Vandana/Q-Harness?color=D946EF&label=Release)](https://github.com/NS-Vandana/Q-Harness/releases)
 [![CI](https://github.com/NS-Vandana/Q-Harness/actions/workflows/ci.yml/badge.svg)](https://github.com/NS-Vandana/Q-Harness/actions/workflows/ci.yml)
-![NIST PQC](https://img.shields.io/badge/NIST-FIPS%20203%20%2F%20204-10B981)
+![Algorithms](https://img.shields.io/badge/Implements-ML--DSA--65%20%2B%20Ed25519-10B981)
 ![License](https://img.shields.io/badge/License-MIT-F59E0B)
 
-**NIST FIPS 203 / 204 Hybrid Post-Quantum AI Agent Governance & CBOM Runtime**
+**Post-Quantum Crypto-Agility AST Scanner & Hybrid-Signed CycloneDX 1.6 CBOM Audit Ledger**
 
-`q-harness` is a local-first Python execution harness that secures autonomous AI agents and MCP tool workflows against runtime privilege abuse and "Harvest Now, Decrypt Later" quantum threats.
+> **Research Prototype Notice:** `q-harness` implements NIST FIPS 204 (`ML-DSA-65`) algorithms in Python (`dilithium-py`) alongside classical `Ed25519` (`cryptography`) for architectural testing and CBOM manifest signing. Pure-Python PQC implementations are **not constant-time**, **not security-audited**, and **not FIPS 140-3 validated**. See [`SECURITY.md`](SECURITY.md) and [`THREAT_MODEL.md`](THREAT_MODEL.md) before any production evaluation.
+
+`q-harness` addresses **Harvest Now, Decrypt Later (HNDL)** exposure and CI/CD compliance integrity through a two-stage pipeline:
+1. **Static AST Crypto-Agility Scanner:** Scans Python repositories for quantum-vulnerable asymmetric primitives (`RSA`, `ECDSA`, `ECDH`, `DSA`) and broken hashes (`SHA-1`, `MD5`), assigns migration priority, and exports a **CycloneDX 1.6 CBOM** JSON report.
+2. **Hybrid-Signed Hash-Chained Audit Ledger:** Signs each CBOM snapshot with `Ed25519 + ML-DSA-65` and appends it to a SHA-256 hash-chained DuckDB ledger so historical cryptographic inventories cannot be altered silently.
 
 ![q-harness Live Telemetry Console](screenshots/dashboard.png)
-
-## Core Capabilities
-- **Hybrid Cryptographic Vault (`core/pqc_vault.py`):** Classical `X25519 + ML-KEM-768` (FIPS 203) key encapsulation and `Ed25519 + ML-DSA-65` (FIPS 204) dual signatures.
-- **Zero-Trust PreToolUse Gate (`harness/pre_tool_gate.py`):** Enforces short-lived, PQC-signed capability tokens alongside deterministic SQL and path-traversal policy rules before tool execution.
-- **AST Quantum-Readiness CBOM Scanner (`harness/post_tool_gate.py`):** Statically scans Python ASTs for legacy `RSA`, `ECDSA`, `ECDH`, `DSA`, `SHA-1`, and `MD5` primitives and exports **CycloneDX 1.6 CBOM** JSON reports.
-- **Tamper-Evident PQC Merkle Audit Chain (`core/receipt_chain.py`):** Logs every agent decision into local DuckDB chained via SHA-256 and signed with `Ed25519 + ML-DSA-65`.
-- **Quantum-Safe Memory Enclave (`harness/state_enclave.py`):** Encrypts `.qstate` memory checkpoints at rest using `X25519 + ML-KEM-768 + AES-256-GCM`.
-- **Self-Healing Pre-Flight Guardian (`harness/self_healer.py` & `run.py`):** Validates directory structure, quarantines and rebuilds corrupted DuckDB files, sanitizes fenced AST inputs, runs `pytest`, and automatically selects an available port on startup.
 
 ## Architecture
 
 ```mermaid
 flowchart LR
-    A[AI Agent / MCP Client] -->|Signed PQC Capability Token| B[PreToolUse Gate]
-    B -->|Policy + SQL/Path Check| C{Authorized?}
-    C -->|No| D[Block & Sign Rejection Receipt]
-    C -->|Yes| E[Execute Tool]
-    E --> F[PostToolUse AST CBOM Gate]
-    F -->|CycloneDX 1.6 JSON| G[DuckDB PQC Merkle Receipt Chain]
-    D --> G
-    E <-->|ML-KEM-768 + AES-256-GCM| H[.qstate Encrypted Memory Enclave]
+    A[Target Python Codebase] -->|Stage 1: AST Scan| B[Crypto-Agility Analyzer]
+    B -->|RSA / ECDSA / ECDH / SHA-1 / MD5| C[CycloneDX 1.6 CBOM + Risk Tier]
+    C -->|Stage 2: Dual Sign| D[Hybrid Signer: Ed25519 + ML-DSA-65]
+    D --> E[DuckDB SHA-256 Hash-Chained Ledger]
+    E --> F[CLI / API Verification & Benchmarks]

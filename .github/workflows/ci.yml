@@ -14,5 +14,6 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.11"
-      - run: pip install cryptography kyber-py dilithium-py duckdb fastapi uvicorn pydantic pytest
+      - run: pip install cryptography dilithium-py duckdb fastapi uvicorn pydantic pytest httpx2
+      - run: python benchmarks/pqc_bench.py
       - run: pytest -v

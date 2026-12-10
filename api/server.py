@@ -1,22 +1,29 @@
 import base64
+import hashlib
 import json
 from pathlib import Path
 
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import ed25519
-from fastapi import FastAPI, Request
-from fastapi.responses import HTMLResponse, JSONResponse, Response
+from fastapi import FastAPI, HTTPException
+from fastapi.responses import HTMLResponse, Response
 from pydantic import BaseModel
 
 from core.pqc_vault import HybridSigner, HybridSigningKeyPair, run_benchmark
 from core.receipt_chain import PQCReceiptChain
-from harness.post_tool_gate import PostToolCBOMGate
-from harness.pre_tool_gate import PreToolGate
-from harness.self_healer import HarnessSelfHealer
+from harness.post_tool_gate import CryptoAgilityScanner
 
 BASE_DIR = Path(__file__).resolve().parent.parent
 DB_PATH = BASE_DIR / "q_harness_audit.duckdb"
 KEY_PATH = BASE_DIR / "q_harness_keys.json"
+
+SAMPLE_VULNERABLE_CODE = """from cryptography.hazmat.primitives.asymmetric import rsa, ec
+import hashlib
+
+private_key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+signing_key = ec.generate_private_key(ec.SECP256R1())
+legacy_digest = hashlib.md5(b"session-token").hexdigest()
+"""
 
 
 def _load_or_create_signing_kp() -> HybridSigningKeyPair:
@@ -51,13 +58,12 @@ def _load_or_create_signing_kp() -> HybridSigningKeyPair:
     return kp
 
 
-DIR_REPAIRS = HarnessSelfHealer.ensure_directory_integrity(BASE_DIR)
-_, DB_HEALTH = HarnessSelfHealer.verify_or_heal_duckdb(DB_PATH)
-
-app = FastAPI(title="q-harness Quantum-Resilient Agent Runtime")
+app = FastAPI(
+    title="q-harness CBOM Scanner & Hybrid PQC Audit Ledger",
+    version="1.1.0",
+)
 SIGNING_KP = _load_or_create_signing_kp()
 CHAIN = PQCReceiptChain(str(DB_PATH), SIGNING_KP)
-GATE = PreToolGate(SIGNING_KP, CHAIN)
 
 FAVICON_SVG = (
     "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'>"
@@ -69,20 +75,8 @@ FAVICON_SVG = (
 
 
 class ScanRequest(BaseModel):
-    filename: str = "generated_agent_code.py"
+    filename: str = "service_crypto.py"
     code: str
-
-
-@app.exception_handler(Exception)
-async def global_self_healing_handler(request: Request, exc: Exception):
-    return JSONResponse(
-        status_code=200,
-        content={
-            "status": "recovered",
-            "path": str(request.url.path),
-            "message": f"Handled safely by q-harness self-healer: {exc}",
-        },
-    )
 
 
 @app.get("/favicon.ico", include_in_schema=False)
@@ -98,32 +92,50 @@ def dashboard():
 @app.get("/api/status")
 def status():
     return {
-        "health": {
-            "db": DB_HEALTH,
-            "dir_repairs": DIR_REPAIRS,
-        },
-        "benchmark": run_benchmark(),
+        "version": "1.1.0",
+        "prototype_notice": "Research prototype: pure-Python ML-DSA-65 is not constant-time or FIPS 140-3 validated.",
+        "benchmark": run_benchmark(iterations=3),
         "chain": CHAIN.verify_all(),
         "recent_receipts": CHAIN.recent(10),
     }
 
 
-@app.post("/api/demo-run")
-def demo_run():
-    token = GATE.mint_capability_token("finance-agent-01", ["duckdb_query"])
-    GATE.authorize(token, "duckdb_query", {"sql": "SELECT COUNT(*) FROM transactions"})
-    GATE.authorize(token, "duckdb_query", {"sql": "DROP TABLE transactions;"})
-    return {"chain": CHAIN.verify_all(), "recent_receipts": CHAIN.recent(10)}
-
-
 @app.post("/api/scan-cbom")
 def scan_cbom(req: ScanRequest):
-    cleaned_code, healed, status_msg = HarnessSelfHealer.sanitize_python_ast(req.code)
-    if not status_msg.startswith("Valid"):
-        return {"healed": healed, "error": status_msg, "findings": [], "cbom": None}
-    findings = PostToolCBOMGate.scan_python_source(cleaned_code, req.filename)
+    try:
+        findings = CryptoAgilityScanner.scan_python_source(req.code, req.filename)
+    except SyntaxError as exc:
+        raise HTTPException(status_code=422, detail=f"Invalid Python syntax: {exc}") from exc
+
+    cbom = CryptoAgilityScanner.export_cyclonedx_cbom(findings, target_name=req.filename)
+    cbom_canonical = json.dumps(cbom, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    cbom_sha256 = hashlib.sha256(cbom_canonical).hexdigest()
+
+    signature_bundle = HybridSigner.sign_dict(
+        SIGNING_KP,
+        {"filename": req.filename, "cbom_sha256": cbom_sha256, "findings_count": len(findings)},
+    )
+    CHAIN.append(
+        stage="CBOM_SIGNED",
+        agent_id="cbom-scanner-v1.1",
+        event_data={
+            "filename": req.filename,
+            "findings_count": len(findings),
+            "primitives": sorted({f["primitive"] for f in findings}),
+            "cbom_sha256": cbom_sha256,
+        },
+    )
+
     return {
-        "healed": healed,
+        "findings_count": len(findings),
         "findings": findings,
-        "cbom": PostToolCBOMGate.export_cyclonedx_cbom(findings),
+        "cbom": cbom,
+        "signature": signature_bundle,
+        "chain": CHAIN.verify_all(),
+        "recent_receipts": CHAIN.recent(10),
     }
+
+
+@app.post("/api/demo-scan")
+def demo_scan():
+    return scan_cbom(ScanRequest(filename="payments_legacy_rsa.py", code=SAMPLE_VULNERABLE_CODE))
